@@ -149,7 +149,25 @@ static bool dir_has_any(const char* dir, const char* const pats[], size_t np) {
     return hit;
 }
 
-static bool extract_crm_build_id(
+/* Build directory prefixes that debug strings leave in the images. */
+static const char* const build_id_tags[] = {
+    "CRMBuilds/", "CRMBuild/", "coral/workspaces/"
+};
+
+static char* find_build_id_tag(const char* s, size_t* tag_len)
+{
+    for (size_t t = 0; t < sizeof(build_id_tags) / sizeof(build_id_tags[0]); t++) {
+        char* p = strstr(s, build_id_tags[t]);
+        if (p) {
+            *tag_len = strlen(build_id_tags[t]);
+            return p;
+        }
+    }
+
+    return NULL;
+}
+
+static bool extract_build_id(
     const char* file,
     char* out,
     size_t out_sz
@@ -172,13 +190,9 @@ static bool extract_crm_build_id(
                 acc[acc_len] = '\0';
                 acc_len = 0;
 
-                if (strstr(acc, "CRMBuilds/") || strstr(acc, "CRMBuild/")) {
-
-                    const char* p =
-                        strstr(acc, "CRMBuilds/") ?
-                        strstr(acc, "CRMBuilds/") :
-                        strstr(acc, "CRMBuild/");
-
+                size_t tag_len;
+                const char* p = find_build_id_tag(acc, &tag_len);
+                if (p) {
                     strncpy(out, p, out_sz - 1);
                     out[out_sz - 1] = '\0';
                     fclose(f);
@@ -197,14 +211,10 @@ static const char* normalize_build_id(char* s)
     if (!s)
         return NULL;
 
-    char* p = strstr(s, "CRMBuilds/");
-    if (p) {
-        s = p + strlen("CRMBuilds/");
-    } else {
-        p = strstr(s, "CRMBuild/");
-        if (p)
-            s = p + strlen("CRMBuild/");
-    }
+    size_t tag_len;
+    char* p = find_build_id_tag(s, &tag_len);
+    if (p)
+        s = p + tag_len;
 
     char* slash = strchr(s, '/');
     if (slash)
@@ -382,11 +392,11 @@ typedef struct {
 
 typedef enum { PAIR_UNKNOWN, PAIR_MATCH, PAIR_MISMATCH } pair_t;
 
-static pair_t shell_crm_check(dsp_t* d, const char* shell_path)
+static pair_t shell_build_id_check(dsp_t* d, const char* shell_path)
 {
     char sh[256];
     if (!d->fw_build_found ||
-        !extract_crm_build_id(shell_path, sh, sizeof(sh)))
+        !extract_build_id(shell_path, sh, sizeof(sh)))
         return PAIR_UNKNOWN;
 
     return strcmp(normalize_build_id(d->fw_build_id),
@@ -412,11 +422,11 @@ static void check_shell_dir(dsp_t* d, const char* dsp_dir)
         if (!path_exists(shell_path))
             continue;
 
-        pair_t crm = shell_crm_check(d, shell_path);
+        pair_t r = shell_build_id_check(d, shell_path);
 
-        if (crm == PAIR_MATCH)
+        if (r == PAIR_MATCH)
             d->build_verified = true;
-        else if (crm == PAIR_MISMATCH)
+        else if (r == PAIR_MISMATCH)
             d->build_mismatch = true;
     }
 
@@ -466,7 +476,7 @@ static void collect_fw_images(dsp_t* d, const char* fw_path)
 static bool find_fw_build_id(const dsp_t* d, char* out, size_t out_sz)
 {
     for (size_t i = 0; i < d->fw_images.n; i++)
-        if (extract_crm_build_id(d->fw_images.v[i], out, out_sz))
+        if (extract_build_id(d->fw_images.v[i], out, out_sz))
             return true;
 
     return false;
